@@ -19,7 +19,7 @@ Le cycle complet (étiquettes, entraînement, M, J) : README de [trackplay-model
    - **Dépôt des modèles** : `trackplayhi/trackplay-models`.
    - **Jeton GitHub** : jeton « fine-grained » (GitHub → Settings → Developer settings → Fine-grained tokens), limité au seul dépôt des modèles, avec le droit **Contents : Read and write**. Il reste sur le téléphone.
    - **File** : choisir une file, puis **Charger**.
-3. **Essayer (exemple)** charge une file d'exemple incluse dans l'app, sans compte. Rien n'est envoyé.
+3. **Essayer (exemple)** charge une file d'exemple incluse dans l'app, sans compte. Rien n'est envoyé. Les jugements des exemples sont gardés à part : jamais mêlés à ceux d'une vraie file de la même famille (l'exemple terrain a la famille `court`).
 
 ## Juger
 
@@ -76,6 +76,7 @@ Le bouton ≡ / ▣ de la barre fait aussi passer d'un mode à l'autre. Faire d�
   - **Valider** n'est possible qu'avec les 6 points posés, différents de la proposition ; ⊘ écarte une image inutilisable. **Exemple terrain** dans les réglages en montre deux (terrains dessinés).
 - **Envoyer les jugements**, à tout moment (☰ Réglages) ou dans le panneau de fin de file : ils rejoignent le fichier de la **famille** de la file dans le dépôt des modèles (`judgments/score-text.json`, `judgments/ball.json`), partagé par toutes les versions (`score-text-v2`, `-v3`…). L'app relit ce fichier, fusionne (pour une même image, le jugement le plus récent l'emporte, ↺ compris : un jugement déjà envoyé puis remis à « non jugée » ne compte plus), le réécrit trié par identifiant, et recommence si un autre appareil l'a changé entre-temps. On peut donc envoyer souvent : rien n'est compté deux fois. Les jugements restent sur le téléphone, rangés par famille (ceux d'avant, rangés par file, y sont repris).
 - **À l'ouverture d'une file**, l'app reprend les jugements déjà dans le dépôt pour sa famille : une image jugée dans la v2 apparaît déjà jugée dans la v3 (même envoyée après la création de la v3). Le panneau de fin se ferme (✕) ; toucher la progression (« 200 / 200 ») le rouvre.
+- Un envoi écrit toujours dans le fichier de la famille de la file ouverte au moment de l'appui, même si on charge une autre file pendant l'envoi ; charger une file abandonne la correction en cours. Un fichier de plus de 1 Mo est lu par son identifiant de version, jamais par une copie en cache.
 - Chaque envoi est un commit facile à retrouver (chercher « Approval · » dans les commits du dépôt des modèles) : `Approval · score-text : 214 jugements (171 ✓, 14 ✗, 10 ?, 5 ⊘), file score-text-v2`, avec l'appareil, la date et le fichier dans le corps du message ; l'historique git garde chaque version du fichier.
 - ☰ Réglages, pour la file chargée (avec confirmation ; ce qui est déjà envoyé reste dans le dépôt) : **Effacer les justes** (garde les corrections et les « ? ») ou **Tout effacer**.
 
