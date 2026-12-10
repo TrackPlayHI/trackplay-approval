@@ -66,25 +66,26 @@ function base64(text) {
 // fichier, fusionne (pour une même image, le plus récent selon `at` l'emporte, « reset » compris),
 // le réécrit trié par identifiant et recommence si quelqu'un l'a changé entre-temps.
 
-function judgmentsPath() { return `judgments/${familyOf(state.queue)}.json`; }
+function judgmentsPath(family = familyOf(state.queue)) { return `judgments/${family}.json`; }
 
 function decodeBase64(text) {
   const binary = atob(text.replace(/\n/g, ""));
   return new TextDecoder().decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
 }
 
-// Fichier de la famille dans le dépôt : { list, sha } (vide s'il n'existe pas encore).
-async function readRemote() {
-  const url = `https://api.github.com/repos/${state.settings.repo}/contents/${judgmentsPath()}`;
+// Fichier `path` dans le dépôt : { list, sha } (vide s'il n'existe pas encore). Le chemin est
+// fixé par l'appelant avant toute attente : changer de file pendant un envoi ne change pas de
+// fichier.
+async function readRemote(path) {
+  const url = `https://api.github.com/repos/${state.settings.repo}/contents/${path}`;
   const headers = { Authorization: `Bearer ${state.settings.token}`, Accept: "application/vnd.github+json" };
   const response = await fetch(url, { headers, cache: "no-store" });
   if (response.status === 404) return { list: [], sha: null };
   if (!response.ok) throw new Error(`GitHub ${response.status}`);
   const file = await response.json();
-  const text = file.content
-    ? decodeBase64(file.content)
-    : await github(`contents/${judgmentsPath()}`, { raw: true }); // gros fichier : sans contenu
-  return { list: JSON.parse(text), sha: file.sha };
+  // Plus de 1 Mo : sans contenu ; lu par son sha (le texte de ce sha, jamais une copie en cache).
+  const content = file.content || (await github(`git/blobs/${file.sha}`)).content;
+  return { list: JSON.parse(decodeBase64(content)), sha: file.sha };
 }
 
 // Fusion : pour chaque image, le jugement le plus récent.
@@ -99,11 +100,17 @@ function mergeJudgments(target, list) {
 // À l'ouverture d'une file : les jugements déjà dans le dépôt (autres versions, autres appareils).
 async function pullJudgments() {
   if (state.demo || !state.settings.token) return;
+  const queue = state.queue;
+  const key = judgmentsKey();
   try {
-    const { list } = await readRemote();
-    mergeJudgments(state.judgments, list);
-    store.set(judgmentsKey(), state.judgments);
-    render();
+    const { list } = await readRemote(judgmentsPath());
+    if (state.queue === queue) {
+      mergeJudgments(state.judgments, list);
+      store.set(key, state.judgments);
+      render();
+    } else { // autre file ouverte entre-temps : rangés avec leur famille seulement
+      store.set(key, mergeJudgments(store.get(key, {}), list));
+    }
   } catch (error) {
     toast(`Jugements du dépôt non lus : ${error.message}`);
   }
@@ -113,18 +120,23 @@ async function send() {
   const mine = Object.values(state.judgments);
   if (!mine.length) return toast("Aucun jugement à envoyer");
   if (state.demo) return toast(`Exemple : ${mine.length} jugements, rien n'est envoyé`);
+  // Famille, fichier et clé fixés avant toute attente (audit APP-2).
+  const family = familyOf(state.queue);
+  const queueName = state.queue.name;
+  const path = judgmentsPath(family);
+  const key = judgmentsKey();
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const { list, sha } = await readRemote();
+      const { list, sha } = await readRemote(path);
       const merged = mergeJudgments(Object.fromEntries(list.map((j) => [j.id, j])), mine);
       const sorted = Object.values(merged).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       const response = await fetch(
-        `https://api.github.com/repos/${state.settings.repo}/contents/${judgmentsPath()}`,
+        `https://api.github.com/repos/${state.settings.repo}/contents/${path}`,
         {
           method: "PUT",
           headers: { Authorization: `Bearer ${state.settings.token}`, Accept: "application/vnd.github+json" },
           body: JSON.stringify({
-            message: commitMessage(sorted, new Date()),
+            message: commitMessage(sorted, new Date(), family, queueName),
             content: base64(JSON.stringify(sorted, null, 1) + "\n"),
             ...(sha ? { sha } : {}),
           }),
@@ -132,10 +144,15 @@ async function send() {
       );
       if (response.status === 409 || response.status === 422) continue; // changé entre-temps
       if (!response.ok) throw new Error(`GitHub ${response.status} : ${(await response.text()).slice(0, 120)}`);
-      state.judgments = merged;
-      store.set(judgmentsKey(), state.judgments);
-      render();
-      return toast(`${mine.length} jugements envoyés (${familyOf(state.queue)})`);
+      // Jugements faits pendant l'envoi gardés (le plus récent l'emporte).
+      if (familyOf(state.queue) === family && !state.demo) {
+        mergeJudgments(state.judgments, sorted);
+        store.set(key, state.judgments);
+        render();
+      } else {
+        store.set(key, mergeJudgments(store.get(key, {}), sorted));
+      }
+      return toast(`${mine.length} jugements envoyés (${family})`);
     } catch (error) {
       return toast(`Envoi impossible : ${error.message}`);
     }
@@ -145,14 +162,14 @@ async function send() {
 
 // Message de commit facile à retrouver (préfixe « Approval · ») :
 // « Approval · score-text : 214 jugements (171 ✓, 14 ✗, 10 ?, 5 ⊘), file score-text-v2 ».
-function commitMessage(list, now) {
+function commitMessage(list, now, family, queueName) {
   const count = (v) => list.filter((j) => j.verdict === v).length;
   const judged = list.filter((j) => j.verdict !== "reset").length;
-  return `Approval · ${familyOf(state.queue)} : ${judged} jugements `
+  return `Approval · ${family} : ${judged} jugements `
     + `(${count("ok")} ✓, ${count("wrong")} ✗, ${count("unknown")} ?, ${count("discard")} ⊘), `
-    + `file ${state.queue.name}\n\n`
+    + `file ${queueName}\n\n`
     + `Appareil ${state.device}, ${now.toISOString().slice(0, 16).replace("T", " ")} UTC.\n`
-    + `Fichier : ${judgmentsPath()}\n`;
+    + `Fichier : ${judgmentsPath(family)}\n`;
 }
 
 // ---- File et jugements ----
@@ -160,16 +177,28 @@ function commitMessage(list, now) {
 // Famille d'une file : `family`, sinon son nom sans la version (« score-text-v3 » → « score-text »).
 function familyOf(queue) { return queue.family || queue.name.replace(/-v\d+$/, ""); }
 
-// Jugements gardés sur le téléphone par famille ; ceux d'avant (par file) y sont repris.
-function judgmentsKey() { return `approval:judgments:${familyOf(state.queue)}`; }
+// Jugements gardés sur le téléphone par famille ; ceux d'avant (par file) y sont repris. Ceux des
+// exemples à part : l'exemple Terrain a la famille `court` des vraies files (audit APP-1).
+function judgmentsKey() {
+  return `approval:${state.demo ? "demo:" : ""}judgments:${familyOf(state.queue)}`;
+}
+
+// Paires des exemples (sample/) : jamais parmi les jugements d'une vraie file.
+const DEMO_ID = /^exemple-/;
 
 function isJudged(j) { return Boolean(j) && j.verdict !== "reset"; }
 function judgmentOf(pair) { return isJudged(state.judgments[pair.id]) ? state.judgments[pair.id] : null; }
 
 function useQueue(queue, demo) {
+  closeFix(); // correction de l'ancienne file abandonnée, jamais jugée dans la nouvelle (APP-3)
   state.queue = queue;
   state.demo = demo;
   state.judgments = store.get(judgmentsKey(), {});
+  if (!demo) { // anciens jugements d'un exemple rangés avec une vraie famille : retirés
+    const ids = Object.keys(state.judgments).filter((id) => DEMO_ID.test(id));
+    for (const id of ids) delete state.judgments[id];
+    if (ids.length) store.set(judgmentsKey(), state.judgments);
+  }
   const old = `approval:${queue.name}:judgments`; // ancien stockage, par file
   const previous = store.get(old, null);
   if (previous) {
@@ -1306,7 +1335,8 @@ async function refreshQueues() {
   }
   try {
     const names = await listQueues();
-    $("queue").innerHTML = names.map((n) => `<option>${n}</option>`).join("");
+    // Noms en texte, jamais en HTML (un nom de fichier ne peut pas injecter de script, APP-7).
+    $("queue").replaceChildren(...names.map((n) => new Option(n)));
     $("status").textContent = names.length ? `${names.length} file(s)` : "Aucune file pour l'instant.";
   } catch (error) {
     $("status").textContent = error.message;
