@@ -100,15 +100,14 @@ function mergeJudgments(target, list) {
 // À l'ouverture d'une file : les jugements déjà dans le dépôt (autres versions, autres appareils).
 async function pullJudgments() {
   if (state.demo || !state.settings.token) return;
-  const queue = state.queue;
   const key = judgmentsKey();
   try {
     const { list } = await readRemote(judgmentsPath());
-    if (state.queue === queue) {
+    if (judgmentsKey() === key) { // même famille (même file, ou une autre version) toujours ouverte
       mergeJudgments(state.judgments, list);
       store.set(key, state.judgments);
       render();
-    } else { // autre file ouverte entre-temps : rangés avec leur famille seulement
+    } else { // autre famille ouverte entre-temps : rangés avec leur famille seulement
       store.set(key, mergeJudgments(store.get(key, {}), list));
     }
   } catch (error) {
@@ -145,7 +144,7 @@ async function send() {
       if (response.status === 409 || response.status === 422) continue; // changé entre-temps
       if (!response.ok) throw new Error(`GitHub ${response.status} : ${(await response.text()).slice(0, 120)}`);
       // Jugements faits pendant l'envoi gardés (le plus récent l'emporte).
-      if (familyOf(state.queue) === family && !state.demo) {
+      if (judgmentsKey() === key) {
         mergeJudgments(state.judgments, sorted);
         store.set(key, state.judgments);
         render();
