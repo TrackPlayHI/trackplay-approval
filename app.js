@@ -374,6 +374,10 @@ async function playContext(pair) {
     resetZoom();
     if (clip.src) URL.revokeObjectURL(clip.src);
     clip.src = URL.createObjectURL(blob);
+    // Image large (image entière de la zone de jeu) : son clip prend toute la place de l'image,
+    // pas celle, étroite, d'un clip de vignette.
+    const image = $("image");
+    $("clipStage").classList.toggle("wide", image.naturalWidth > 1.5 * image.naturalHeight);
     $("clipStage").hidden = false;
     clipZoom.reset();
     $("overlay").hidden = true;
