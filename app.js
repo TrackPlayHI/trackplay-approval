@@ -457,7 +457,9 @@ function fitImage() {
   if (!image.naturalWidth || $("split").hidden) return;
   const gaps = 36 + EDGE + EDGE_TOP; // marges et espacements de la partie haute
   const free = $("top").clientHeight - $("reason").offsetHeight - $("picks").offsetHeight - gaps;
-  const width = Math.min($("frame").clientWidth - 2 * EDGE, 640);
+  // Au plus 640 pixels de large pour une vignette (agrandie, elle serait floue), toute la place
+  // pour une grande image (image entière de la zone de jeu).
+  const width = Math.min($("frame").clientWidth - 2 * EDGE, Math.max(640, image.naturalWidth));
   const scale = Math.min(width / image.naturalWidth, Math.max(60, free) / image.naturalHeight);
   image.style.width = `${image.naturalWidth * scale}px`;
   image.style.height = `${image.naturalHeight * scale}px`;
@@ -467,22 +469,35 @@ function fitImage() {
 }
 
 // ---- Zoom (écran partagé) : image et clip de contexte ----
-// Deux doigts : écarter ou rapprocher zoome (jusqu'à ×16) et déplace le contenu ; zoomé, un doigt
-// le déplace aussi (sauf l'image en édition : un doigt sert alors aux boîtes). La pastille loupe
-// « ×N » remet le contenu entier. Changer de paire, de mode, ouvrir ou fermer le contexte remet
-// aussi l'image entière ; un nouveau clip part entier.
+// Deux doigts : écarter ou rapprocher zoome (jusqu'à ×16, ou plus pour une grande image : voir
+// PIXEL_ZOOM) et déplace le contenu ; zoomé, un doigt le déplace aussi (sauf l'image en édition :
+// un doigt sert alors aux boîtes). Sur PC : la molette zoome autour du pointeur, un glissé du
+// bouton droit (ou du milieu) déplace le contenu zoomé, comme un glissé du gauche hors édition ;
+// en édition, un glissé du gauche dans le vide le déplace aussi (un clic sans mouvement ajoute
+// une boîte). La pastille loupe « ×N » remet le contenu entier. Changer de paire, de mode, ouvrir
+// ou fermer le contexte remet aussi l'image entière ; un nouveau clip part entier.
 
 const ZOOM_MAX = 16;
+// Zoom le plus fort de l'image, en pixels d'écran par pixel de l'image : une image entière de la
+// zone de jeu (1920 pixels de large, file « vérité complète » du ballon) affichée sur un
+// téléphone en fait 400 ; ×16 n'y montrait que 3 pixels d'écran par pixel, trop peu pour un
+// ballon de 8 pixels.
+const PIXEL_ZOOM = 8;
+const WHEEL_ZOOM = 0.002; // molette : facteur exp(-delta × WHEEL_ZOOM) par pixel de défilement
 const TAP_MOVE = 10; // un appui qui bouge moins (en pixels) n'est pas un déplacement
 
 // `area()` : taille du contenu et sa marge dans le cadre ; `oneFinger()` : un doigt déplace le
 // contenu zoomé ; `onGesture(pinch)` : un geste de zoom commence ; `onTap` : appui sans mouvement.
-// `minZoom()` : zoom le plus petit (1 ; 0,5 pour les points, qui peuvent sortir de l'image).
-function makeZoom({ stage, content, lens, area, oneFinger, onGesture = () => {}, onTap, minZoom = () => 1 }) {
+// `minZoom()` : zoom le plus petit (1 ; 0,5 pour les points, qui peuvent sortir de l'image) ;
+// `maxZoom()` : le plus fort (ZOOM_MAX par défaut).
+function makeZoom({
+  stage, content, lens, area, oneFinger, onGesture = () => {}, onTap, minZoom = () => 1,
+  maxZoom = () => ZOOM_MAX,
+}) {
   const zoom = { s: 1, x: 0, y: 0 };
   const apply = () => {
     const { w, h } = area();
-    zoom.s = Math.min(ZOOM_MAX, Math.max(minZoom(), zoom.s));
+    zoom.s = Math.min(maxZoom(), Math.max(minZoom(), zoom.s));
     // Tout près de ×1 : ×1 exactement (loupe cachée, un doigt ne déplace plus le contenu).
     if (Math.abs(zoom.s - 1) < 0.05) zoom.s = 1;
     // Zoomé, le contenu couvre le cadre ; dézoomé, il reste entier dans le cadre.
@@ -520,7 +535,9 @@ function makeZoom({ stage, content, lens, area, oneFinger, onGesture = () => {},
     if (e.target === lens) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     tap = pointers.size === 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
-    const moving = pointers.size > 1 || (zoom.s !== 1 && oneFinger());
+    // Souris : le bouton droit ou du milieu déplace toujours le contenu (jamais une boîte).
+    const other = e.pointerType === "mouse" && e.button !== 0;
+    const moving = pointers.size > 1 || other || (zoom.s !== 1 && oneFinger());
     if (!moving) return; // un doigt : boîtes en édition, navigation sinon
     onGesture(pointers.size > 1);
     stage.setPointerCapture(e.pointerId);
@@ -557,7 +574,29 @@ function makeZoom({ stage, content, lens, area, oneFinger, onGesture = () => {},
     e.stopPropagation();
     reset();
   };
-  return { apply, reset };
+  // Molette (PC) : zoom autour du pointeur, qui garde sous lui le même point du contenu.
+  stage.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const r = stage.getBoundingClientRect();
+    const { left, top } = area();
+    const x = e.clientX - r.left - left;
+    const y = e.clientY - r.top - top;
+    const px = (x - zoom.x) / zoom.s;
+    const py = (y - zoom.y) / zoom.s;
+    const delta = e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1);
+    zoom.s *= Math.exp(-delta * WHEEL_ZOOM);
+    zoom.s = Math.min(maxZoom(), Math.max(minZoom(), zoom.s));
+    zoom.x = x - px * zoom.s;
+    zoom.y = y - py * zoom.s;
+    apply();
+  }, { passive: false });
+  // Déplacement par un autre geste (glissé de la souris en édition) : `dx`, `dy` en pixels.
+  const panBy = (dx, dy) => {
+    zoom.x += dx;
+    zoom.y += dy;
+    apply();
+  };
+  return { apply, reset, panBy, zoomed: () => zoom.s !== 1 };
 }
 
 let imageZoom = null;
@@ -586,6 +625,11 @@ function zoomGestures() {
     },
     // Points : dézoomer agrandit la marge grise, où se pose un point hors du cadre.
     minZoom: () => (pointsMode() ? 0.5 : 1),
+    maxZoom: () => {
+      const image = $("image");
+      const fit = image.naturalWidth ? image.clientWidth / image.naturalWidth : 1;
+      return Math.max(ZOOM_MAX, PIXEL_ZOOM / fit);
+    },
   });
   // Clip de contexte : un doigt le déplace dès qu'il est zoomé, un appui sans mouvement le ferme.
   const stage = $("clipStage");
@@ -1051,6 +1095,9 @@ function newBox(x, y) {
 function overlayGestures() {
   const overlay = $("overlay");
   let drag = null;
+  // Souris, image zoomée : un glissé dans le vide déplace l'image, un clic sans mouvement ajoute
+  // une boîte (au relâcher).
+  let pan = null;
   const imagePoint = (e) => {
     const image = $("image");
     const rect = image.getBoundingClientRect(); // à l'écran, zoom compris
@@ -1065,6 +1112,7 @@ function overlayGestures() {
   };
   // Deux doigts posés : le geste devient un zoom, la boîte reprend sa place d'avant.
   state.cancelDrag = () => {
+    pan = null;
     if (!drag || !state.fix) return;
     if (drag.added) state.fix.boxes.splice(state.fix.boxes.indexOf(drag.box), 1);
     else drag.box.splice(0, 4, ...drag.start);
@@ -1097,6 +1145,13 @@ function overlayGestures() {
     const last = fix.lastTap;
     // Second appui sur la même boîte : effacée au relâcher, si elle n'a pas glissé entre-temps.
     const second = grab && last && last.index === grab.index && now - last.at < DOUBLE_TAP;
+    if (!grab && e.pointerType === "mouse" && imageZoom?.zoomed()) {
+      pan = { id: e.pointerId, x, y, lastX: e.clientX, lastY: e.clientY, moved: false };
+      pan.startX = e.clientX;
+      pan.startY = e.clientY;
+      overlay.setPointerCapture(e.pointerId);
+      return;
+    }
     let added = false;
     if (!grab) {
       const box = newBox(x, y); // appui dans le vide : ajoutée
@@ -1114,6 +1169,14 @@ function overlayGestures() {
   });
   overlay.addEventListener("pointermove", (e) => {
     const fix = state.fix;
+    if (pan && pan.id === e.pointerId) {
+      if (!pan.moved && Math.hypot(e.clientX - pan.startX, e.clientY - pan.startY) < TAP_SLOP) return;
+      pan.moved = true;
+      imageZoom.panBy(e.clientX - pan.lastX, e.clientY - pan.lastY);
+      pan.lastX = e.clientX;
+      pan.lastY = e.clientY;
+      return;
+    }
     if (!drag || !fix) return;
     if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < TAP_SLOP) return;
     drag.moved = true;
@@ -1136,6 +1199,18 @@ function overlayGestures() {
   });
   const release = (e) => {
     const fix = state.fix;
+    if (pan && pan.id === e.pointerId) {
+      // Clic sans mouvement dans le vide : une boîte ajoutée, comme un appui au doigt.
+      if (fix && !pan.moved && e.type === "pointerup") {
+        const box = newBox(pan.x, pan.y);
+        fix.boxes.push(box);
+        fix.selected = sortBoxes(fix.boxes, box);
+        fix.lastTap = null;
+        renderFix();
+      }
+      pan = null;
+      return;
+    }
     if (!drag || !fix) return;
     $("trash").classList.remove("hot");
     const index = fix.boxes.indexOf(drag.box);
@@ -1354,6 +1429,13 @@ function wire() {
   fixWiring();
   $("menu").onclick = () => { refreshQueues(); $("settings").showModal(); };
   $("mode").onclick = () => setMode(state.mode === "split" ? "list" : "split");
+  // Plein écran (PC surtout ; l'app installée sur le téléphone l'est déjà) : l'image s'agrandit
+  // (l'événement resize la recalcule).
+  $("full").hidden = !document.fullscreenEnabled;
+  $("full").onclick = () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => toast("Plein écran refusé"));
+  };
   $("send").onclick = send;
   $("sendNow").onclick = () => {
     if (!state.queue) return toast("Aucune file chargée");
