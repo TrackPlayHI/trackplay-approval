@@ -50,6 +50,10 @@
       <div id="value" aria-label="Valeur corrigée"></div>
       <div id="fixHint" class="small"></div>
       <div id="keypad"></div>
+      <div id="zoneTools" hidden>
+        <button id="layer" type="button">Éditer les zones</button>
+        <button id="copyZones" type="button">⧉ Zones d'avant</button>
+      </div>
       <div id="fixButtons">
         <button id="fixCancel" type="button">Retour</button>
         <button id="fixOk" type="button">Valider</button>
@@ -73,6 +77,10 @@
       <label>Jeton GitHub <input id="token" type="password" placeholder="github_pat_…"></label>
       <p class="small">Jeton « fine-grained » limité à ce dépôt, droit <b>Contents : read and write</b>. Il reste sur ce téléphone.</p>
       <label>File <select id="queue"></select></label>
+      <label>Forme des boîtes (ballon) <select id="shape">
+        <option value="oval">Ovale</option>
+        <option value="rect">Rectangle</option>
+      </select></label>
       <p id="status" class="small"></p>
       <div class="row">
         <button id="sendNow" type="button">Envoyer les jugements</button>

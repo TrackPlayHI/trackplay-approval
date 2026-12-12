@@ -29,6 +29,7 @@ const state = {
   index: 0, // paire de l'écran partagé, dans l'ordre de la file
   current: null,
   mode: store.get("approval:mode", "split"),
+  shape: store.get("approval:shape", "oval"), // files « boîtes seules » : oval ou rect (affichage)
 };
 store.set("approval:device", state.device);
 
@@ -271,18 +272,34 @@ function validated(pair) {
   const other = j?.queue && j.queue !== state.queue.name ? `jugé en ${versionOf(j.queue)}` : "";
   const notes = (...n) => n.filter(Boolean).join(" · ");
   if (discarded) {
-    return { text: "—", boxes: [], points: [], note: notes("écartée", other), discarded: true, fromJ: false };
+    return { text: "—", boxes: [], zones: [], points: [], note: notes("écartée", other), discarded: true, fromJ: false };
   }
   const fromJ = Boolean(j) && (j.verdict === "ok" || corrected);
   const text = !fromJ ? pair.text : corrected && !noText() ? j.correct : (j.text ?? pair.text);
   const boxes = fromJ && j.boxes ? j.boxes : pair.boxes;
+  const zones = (fromJ && j.ignore) || [];
   const points = (fromJ && j.points ? j.points : pair.points) || [];
   const differs = fromJ && other && !noText() && text !== pair.text
     ? `${versionOf(state.queue.name)} lit ${pair.text || "vide"}` : "";
   return {
-    text: pointsMode() ? pointsLabel(points) : boxesMode() ? boxesLabel(boxes) : text, value: text, boxes, points, fromJ,
+    text: pointsMode() ? pointsLabel(points) : boxesMode() ? boxesLabel(boxes) : text, value: text, boxes, zones, points, fromJ,
     note: notes(corrected && "corrigé", other, differs),
   };
+}
+
+// Vidéo d'une paire : le début de son id (« <vidéo>/<image>/… »).
+function videoOf(pair) { return pair.id.split("/")[0]; }
+
+// Zones ignorées de la dernière image jugée avant `pair`, dans la même vidéo (ordre de la file) :
+// celles d'une image qui en a, sinon rien.
+function previousZones(pair) {
+  const pairs = state.queue.pairs;
+  for (let i = pairs.indexOf(pair) - 1; i >= 0; i--) {
+    if (videoOf(pairs[i]) !== videoOf(pair)) continue;
+    const zones = validated(pairs[i]).zones;
+    if (zones.length) return zones;
+  }
+  return [];
 }
 
 // Version d'une file : « score-text-v2 » → « v2 ».
@@ -446,7 +463,7 @@ function reveal() {
   $("answerNote").textContent = v.note;
   fitImage();
   if (pointsMode()) drawPoints(v.points, false, pair);
-  else drawBoxes(boxesOf({ boxes: v.boxes }), boxesMode() ? "" : v.text, false);
+  else drawBoxes(boxesOf({ boxes: v.boxes }), boxesMode() ? "" : v.text, false, {}, boxesOf({ boxes: v.zones }));
 }
 
 // Image de l'écran partagé : la plus grande possible dans la place du haut, sans jamais la
@@ -671,7 +688,9 @@ function roundBoxes(boxes) {
   return boxes.map((b) => b.map((v) => Math.round(v * 10) / 10));
 }
 
-function drawBoxes(boxes, text, editable, marks = {}) {
+// `zones` : zones ignorées (grisées, hachurées), sous les boîtes. En édition, seule la couche
+// active (`marks.layer` : boxes ou zones) a ses coins et sa sélection.
+function drawBoxes(boxes, text, editable, marks = {}, zones = []) {
   const image = $("image");
   const overlay = $("overlay");
   const { sx, sy } = imageScale();
@@ -681,19 +700,24 @@ function drawBoxes(boxes, text, editable, marks = {}) {
   overlay.style.height = `${image.clientHeight}px`;
   overlay.classList.toggle("editable", editable);
   overlay.innerHTML = editable || boxesMode() ? "" : '<div class="middle"></div>';
-  boxes.forEach(([x0, y0, x1, y1], i) => {
+  const layer = marks.layer || "boxes";
+  const draw = (rect, i, kind, c) => {
+    const [x0, y0, x1, y1] = rect;
+    const active = editable && kind === layer;
     const box = document.createElement("div");
-    box.className = "box" + (i === marks.selected ? " selected" : "") + (i === marks.current ? " current" : "");
+    box.className = "box" + (kind === "zones" ? " zone" : "") + (active && i === marks.selected ? " selected" : "")
+      + (kind === "boxes" && i === marks.current ? " current" : "");
     box.style.left = `${x0 * sx}px`;
     box.style.top = `${y0 * sy}px`;
     box.style.width = `${(x1 - x0) * sx}px`;
     box.style.height = `${(y1 - y0) * sy}px`;
-    const c = text[i] ?? "";
     box.innerHTML = `<span class="${c === "?" ? "unknown" : ""}"></span>`
-      + (editable ? '<i class="corner tl"></i><i class="corner br"></i>' : "");
+      + (active ? '<i class="corner tl"></i><i class="corner br"></i>' : "");
     box.firstChild.textContent = c;
     overlay.appendChild(box);
-  });
+  };
+  zones.forEach((z, i) => draw(z, i, "zones", ""));
+  boxes.forEach((b, i) => draw(b, i, "boxes", text[i] ?? ""));
 }
 
 // Marge autour de l'image où se pose un point hors du cadre (fraction de l'image, de chaque côté).
@@ -833,7 +857,10 @@ function fillRow(row) {
   const shot = row.querySelector(".shot");
   shot.querySelectorAll(".box, .dot").forEach((b) => b.remove());
   if (pointsMode()) rowPoints(shot, v.points);
-  else rowBoxes(shot, row.querySelector("img"), boxes);
+  else {
+    rowBoxes(shot, row.querySelector("img"), v.zones, "box zone");
+    rowBoxes(shot, row.querySelector("img"), boxes);
+  }
 }
 
 // Points sur l'image d'une ligne (en pourcentage) ; ceux hors du cadre ne s'y voient pas.
@@ -849,13 +876,13 @@ function rowPoints(shot, points) {
 }
 
 // Boîtes des caractères sur l'image d'une ligne (en pourcentage : elles suivent la taille de l'image).
-function rowBoxes(shot, img, boxes) {
+function rowBoxes(shot, img, boxes, className = "box") {
   const w = img.naturalWidth;
   const h = img.naturalHeight;
   if (!w || !h || !boxes) return;
   for (const [x0, y0, x1, y1] of boxes) {
     const box = document.createElement("div");
-    box.className = "box";
+    box.className = className;
     box.style.left = `${(Math.max(0, x0) / w) * 100}%`;
     box.style.top = `${(Math.max(0, y0) / h) * 100}%`;
     box.style.width = `${((Math.min(w, x1) - Math.max(0, x0)) / w) * 100}%`;
@@ -911,12 +938,15 @@ function openFix(pair) {
   closeContext();
   $("context").hidden = !pair.clip;
   const v = validated(pair);
-  const start = v.fromJ && !v.discarded ? v : { value: pair.text, boxes: pair.boxes, points: pair.points };
+  const start = v.fromJ && !v.discarded ? v : { value: pair.text, boxes: pair.boxes, zones: [], points: pair.points };
   const text = noText() ? "" : start.value;
   state.fix = {
     pair, value: text, cursor: text.length, boxes: boxesOf({ boxes: start.boxes }), selected: null,
     points: (start.points || []).map((p) => [...p]), lastTap: null,
+    zones: boxesOf({ boxes: start.zones }), layer: "boxes", // zones ignorées (files boîtes seules)
   };
+  state.fix.zonesAtStart = JSON.stringify(roundBoxes(state.fix.zones));
+  $("zoneTools").hidden = !boxesMode();
   // Modes boîtes et points : ni valeur ni pavé.
   $("value").hidden = noText();
   $("keypad").hidden = noText();
@@ -957,21 +987,31 @@ function fixChanges() {
   if (!boxesMode() && value !== pair.text) wrong.push("value");
   const moved = (b, i) => b.some((v, k) => Math.abs(v - before[i][k]) > 0.5);
   if (boxes.length !== before.length || boxes.some(moved)) wrong.push("boxes");
+  // Zones : la file n'en propose pas ; changées aussi quand on retire celles du jugement.
+  const zones = JSON.stringify(roundBoxes(state.fix.zones));
+  if (state.fix.zones.length || zones !== state.fix.zonesAtStart) wrong.push("ignore");
   return wrong;
 }
 
 function renderFix() {
   if (pointsMode()) return renderPointsFix();
-  const { value, boxes, cursor, selected } = state.fix;
+  const { value, boxes, cursor, selected, zones, layer } = state.fix;
   // Boîte du caractère juste avant le curseur : en évidence.
-  drawBoxes(boxes, value, true, { selected, current: boxesMode() ? null : cursor - 1 });
+  drawBoxes(boxes, value, true, { selected, layer, current: boxesMode() ? null : cursor - 1 }, zones);
   $("trash").hidden = selected === null;
   if (boxesMode()) {
     const changed = fixChanges().length > 0;
+    const object = state.queue.object || "objet";
     $("fixOk").disabled = !changed;
-    $("fixHint").textContent = changed
-      ? `Corrigé : ${boxesLabel(boxes)}`
-      : `Corrige, ajoute (appui dans le vide) ou efface les boîtes ; aucune : pas de ${state.queue.object || "objet"}. Identique à la proposition : ✓`;
+    $("layer").textContent = layer === "zones" ? "Éditer les boîtes" : "Éditer les zones";
+    const ignored = zones.length ? ` · ${zones.length} zone${zones.length > 1 ? "s" : ""} ignorée${zones.length > 1 ? "s" : ""}` : "";
+    $("fixHint").textContent = layer === "zones"
+      ? "Zones ignorées : un appui dans le vide en ajoute une, ses coins l'agrandissent. "
+        + `Le modèle n'y est ni récompensé ni pénalisé (${zones.length} zone${zones.length > 1 ? "s" : ""}).`
+      : changed
+        ? `Corrigé : ${boxesLabel(boxes)}${ignored}`
+        : `Encadre seulement le ${object} de match ; les autres dans une zone ignorée. `
+          + `Aucune boîte : pas de ${object}. Identique à la proposition : ✓`;
     return;
   }
   const field = $("value");
@@ -1054,9 +1094,15 @@ function valueGestures() {
   });
 }
 
+// Rectangles de la couche active en édition : les boîtes, ou les zones ignorées.
+function editedRects() {
+  const fix = state.fix;
+  return fix.layer === "zones" ? fix.zones : fix.boxes;
+}
+
 function deleteBox(index) {
   const fix = state.fix;
-  fix.boxes.splice(index, 1);
+  editedRects().splice(index, 1);
   fix.selected = null;
   fix.lastTap = null;
   renderFix();
@@ -1096,6 +1142,21 @@ function newBox(x, y) {
   return [x0, top, x0 + width, bottom];
 }
 
+// Nouvelle zone ignorée autour du point touché : un carré de 6 fois la taille d'un objet (ou d'un
+// quart de la hauteur), agrandi ensuite par ses coins.
+function newZone(x, y) {
+  const image = $("image");
+  const w = image.naturalWidth;
+  const h = image.naturalHeight;
+  const size = Math.min(w, h, 6 * (state.queue.box_size || h * 0.04));
+  const x0 = Math.min(w - size, Math.max(0, x - size / 2));
+  const y0 = Math.min(h - size, Math.max(0, y - size / 2));
+  return [x0, y0, x0 + size, y0 + size];
+}
+
+// Rectangle ajouté par un appui dans le vide : boîte, ou zone en couche « zones ».
+function newRect(x, y) { return state.fix.layer === "zones" ? newZone(x, y) : newBox(x, y); }
+
 function overlayGestures() {
   const overlay = $("overlay");
   let drag = null;
@@ -1118,7 +1179,7 @@ function overlayGestures() {
   state.cancelDrag = () => {
     pan = null;
     if (!drag || !state.fix) return;
-    if (drag.added) state.fix.boxes.splice(state.fix.boxes.indexOf(drag.box), 1);
+    if (drag.added) editedRects().splice(editedRects().indexOf(drag.box), 1);
     else drag.box.splice(0, 4, ...drag.start);
     drag = null;
     renderFix();
@@ -1128,7 +1189,7 @@ function overlayGestures() {
     if (!fix || pointsMode()) return;
     e.stopPropagation(); // pas jusqu'au haut de l'écran, qui désélectionnerait la boîte
     const { x, y, sx, sy } = imagePoint(e);
-    const boxes = fix.boxes;
+    const boxes = editedRects();
     // Le coin le plus proche (haut-gauche ou bas-droite), sinon la boîte touchée.
     let grab = null;
     let best = GRAB;
@@ -1158,7 +1219,7 @@ function overlayGestures() {
     }
     let added = false;
     if (!grab) {
-      const box = newBox(x, y); // appui dans le vide : ajoutée
+      const box = newRect(x, y); // appui dans le vide : ajoutée
       boxes.push(box);
       grab = { index: sortBoxes(boxes, box), corner: "move" };
       added = true;
@@ -1197,7 +1258,7 @@ function overlayGestures() {
       const dy = Math.min(image.naturalHeight - y1, Math.max(-y0, y - drag.y));
       box.splice(0, 4, x0 + dx, y0 + dy, x1 + dx, y1 + dy);
     }
-    fix.selected = sortBoxes(fix.boxes, box);
+    fix.selected = sortBoxes(editedRects(), box);
     renderFix();
     $("trash").classList.toggle("hot", overTrash(e));
   });
@@ -1206,9 +1267,9 @@ function overlayGestures() {
     if (pan && pan.id === e.pointerId) {
       // Clic sans mouvement dans le vide : une boîte ajoutée, comme un appui au doigt.
       if (fix && !pan.moved && e.type === "pointerup") {
-        const box = newBox(pan.x, pan.y);
-        fix.boxes.push(box);
-        fix.selected = sortBoxes(fix.boxes, box);
+        const box = newRect(pan.x, pan.y);
+        editedRects().push(box);
+        fix.selected = sortBoxes(editedRects(), box);
         fix.lastTap = null;
         renderFix();
       }
@@ -1217,7 +1278,7 @@ function overlayGestures() {
     }
     if (!drag || !fix) return;
     $("trash").classList.remove("hot");
-    const index = fix.boxes.indexOf(drag.box);
+    const index = editedRects().indexOf(drag.box);
     if (drag.moved && e.type === "pointerup" && overTrash(e)) {
       deleteBox(index); // glissée sur la poubelle : effacée
     } else if (!drag.moved && drag.second && e.type === "pointerup") {
@@ -1350,17 +1411,37 @@ function fixWiring() {
     $("keypad").appendChild(b);
   }
   $("fixOk").onclick = () => {
-    const { pair, value, boxes } = state.fix;
+    const { pair, value, boxes, zones } = state.fix;
     const wrong = fixChanges();
     if (pointsMode()) {
       judge(pair, "wrong", { points: savedPoints(state.fix.points, pair), wrong });
       return finishFix();
     }
     const correct = boxesMode() ? {} : { correct: value };
-    judge(pair, "wrong", { ...correct, boxes: roundBoxes(boxes), wrong });
+    const ignore = zones.length ? { ignore: roundBoxes(zones) } : {};
+    judge(pair, "wrong", { ...correct, boxes: roundBoxes(boxes), ...ignore, wrong });
     finishFix();
   };
   $("fixCancel").onclick = finishFix;
+  // Couche éditée : boîtes ou zones ignorées.
+  $("layer").onclick = () => {
+    const fix = state.fix;
+    fix.layer = fix.layer === "zones" ? "boxes" : "zones";
+    fix.selected = null;
+    fix.lastTap = null;
+    renderFix();
+  };
+  // Zones de la dernière image jugée de la même vidéo, ajoutées à celles de cette image.
+  $("copyZones").onclick = () => {
+    const fix = state.fix;
+    const zones = previousZones(fix.pair);
+    if (!zones.length) return toast("Aucune zone avant dans cette vidéo");
+    fix.zones.push(...boxesOf({ boxes: zones }));
+    fix.layer = "zones";
+    fix.selected = null;
+    renderFix();
+    toast(`${zones.length} zone${zones.length > 1 ? "s" : ""} copiée${zones.length > 1 ? "s" : ""}`);
+  };
 }
 
 // ---- Ensemble ----
@@ -1375,6 +1456,7 @@ function render() {
   $("title").textContent = state.queue.name;
   document.body.classList.toggle("boxes", boxesMode());
   document.body.classList.toggle("points", pointsMode());
+  document.body.classList.toggle("oval", boxesMode() && state.shape === "oval");
   $("split").hidden = state.mode !== "split";
   $("list").hidden = state.mode !== "list";
   $("mode").textContent = state.mode === "split" ? "≡" : "▣";
@@ -1449,6 +1531,12 @@ function wire() {
   $("doneClose").onclick = () => { state.doneClosed = true; updateProgress(); };
   // La progression rouvre le panneau de fin (pour envoyer).
   $("progress").onclick = () => { state.doneClosed = false; updateProgress(); };
+  $("shape").value = state.shape;
+  $("shape").onchange = () => {
+    state.shape = $("shape").value;
+    store.set("approval:shape", state.shape);
+    if (state.queue) render();
+  };
   $("clearOk").onclick = () => clearJudgments(true);
   $("clearAll").onclick = () => clearJudgments(false);
   $("context").onclick = () => playContext(state.fix?.pair || state.current);
