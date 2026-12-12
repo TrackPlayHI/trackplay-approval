@@ -789,6 +789,26 @@ function pickSplit(verdict) {
   show(pair);
 }
 
+// Image précédente (-1) ou suivante (+1) de l'écran partagé, hors édition.
+function step(delta) {
+  if (!state.queue || state.fix || state.mode !== "split") return;
+  const index = state.index + delta;
+  if (index < 0) return toast("Première paire");
+  if (index >= state.queue.pairs.length) return toast("Dernière paire");
+  showIndex(index);
+}
+
+// PC : flèches du clavier (← ↑ précédente, → ↓ suivante), sauf dans un champ ou un dialogue.
+function keyboardNavigation() {
+  document.addEventListener("keydown", (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest("input, select, textarea, dialog")) return;
+    const delta = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+    if (!delta || !state.queue || state.fix || state.mode !== "split") return; // liste : défilement
+    e.preventDefault();
+    step(delta);
+  });
+}
+
 // Glissés de l'écran partagé, hors édition : haut = suivante (comme un fil qu'on fait défiler),
 // bas = précédente, gauche = liste.
 function splitGestures() {
@@ -806,11 +826,9 @@ function splitGestures() {
     const dy = e.clientY - start.y;
     start = null;
     if (-dy > SWIPE && -dy > Math.abs(dx)) {
-      if (state.index >= state.queue.pairs.length - 1) toast("Dernière paire");
-      else showIndex(state.index + 1);
+      step(1);
     } else if (dy > SWIPE && dy > Math.abs(dx)) {
-      if (state.index === 0) toast("Première paire");
-      else showIndex(state.index - 1);
+      step(-1);
     } else if (-dx > SWIPE && -dx > Math.abs(dy)) {
       setMode("list");
     }
@@ -1460,6 +1478,8 @@ function render() {
   $("split").hidden = state.mode !== "split";
   $("list").hidden = state.mode !== "list";
   $("mode").textContent = state.mode === "split" ? "≡" : "▣";
+  $("prev").hidden = state.mode !== "split";
+  $("next").hidden = state.mode !== "split";
   if (state.mode === "split") {
     showIndex(state.index);
   } else {
@@ -1511,6 +1531,9 @@ function saveSettings() {
 function wire() {
   fillVerdicts($("verdicts"), pickSplit);
   splitGestures();
+  keyboardNavigation();
+  $("prev").onclick = () => step(-1);
+  $("next").onclick = () => step(1);
   zoomGestures();
   fixWiring();
   $("menu").onclick = () => { refreshQueues(); $("settings").showModal(); };
