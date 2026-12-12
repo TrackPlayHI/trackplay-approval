@@ -47,7 +47,7 @@ body.boxes #top { flex: 1.6; }
 #overlay { position: absolute; left: 0; top: 0; pointer-events: none; line-height: normal; }
 #overlay.editable { pointer-events: auto; touch-action: none; }
 /* Boîte de chaque caractère (coins haut-gauche et bas-droite), son caractère au-dessus. */
-#overlay .box { position: absolute; border: calc(2px / var(--z)) solid var(--accent); border-radius: 2px;
+#overlay .box { position: absolute; border: calc(2px / var(--z)) solid var(--accent); border-radius: calc(2px / var(--z));
   box-sizing: border-box; }
 #overlay .box span { position: absolute; top: calc(-26px / var(--z)); font-size: calc(16px / var(--z)); left: 0; right: 0; text-align: center;
   font-weight: 700; color: #fff; }
@@ -73,6 +73,12 @@ body.points #stage { background: #555; }
 #overlay .box.selected { border-color: #fff; border-width: calc(3px / var(--z)); }
 #overlay .box.selected .corner { background: #fff; }
 #overlay .box.current span { text-decoration: underline; }
+/* Ballon : boîte ovale (affichage seulement ; enregistrée en rectangle). Zones ignorées : grisées,
+   hachurées, sous les boîtes. */
+body.oval #overlay .box:not(.zone), body.oval .row .box:not(.zone) { border-radius: 50%; }
+#overlay .box.zone, .row .box.zone { border: calc(2px / var(--z, 1)) dashed #ddd; border-radius: 0;
+  background: repeating-linear-gradient(45deg, #fff3 0 calc(5px / var(--z, 1)), #0003 calc(5px / var(--z, 1)) calc(10px / var(--z, 1))); }
+#overlay .box.zone.selected { border-style: solid; border-color: #fff; }
 #value .caret { display: inline-block; width: 3px; height: 1em; margin: 0 1px; vertical-align: -0.1em;
   background: var(--accent); animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
@@ -115,7 +121,8 @@ body.points #stage { background: #555; }
 #value .empty { color: #555; font-size: 20px; letter-spacing: 0; }
 #keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; width: min(100%, 360px); }
 #keypad button { font-size: 22px; padding: 12px 0; }
-#fixButtons { display: flex; gap: 12px; }
+#fixButtons, #zoneTools { display: flex; gap: 12px; }
+#zoneTools[hidden] { display: none; }
 #fixOk { background: var(--accent); }
 #fixOk:disabled { opacity: .4; }
 
