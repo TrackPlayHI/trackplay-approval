@@ -353,7 +353,8 @@ function updateProgress() {
   if (!state.queue) return;
   const total = state.queue.pairs.length;
   const done = total - pending().length;
-  $("progress").textContent = `${done} / ${total}${state.demo ? " (exemple)" : ""}`;
+  const rank = state.current ? `n° ${state.queue.pairs.indexOf(state.current) + 1} · ` : "";
+  $("progress").textContent = `${rank}${done} / ${total} jugées${state.demo ? " (exemple)" : ""}`;
   const counts = { ok: 0, wrong: 0, unknown: 0, discard: 0 }; // jugements de cette file
   for (const p of state.queue.pairs) if (judgmentOf(p)) counts[judgmentOf(p).verdict]++;
   $("doneText").textContent = `${state.queue.name} terminée : ${counts.ok} justes, `
@@ -445,6 +446,7 @@ function show(pair) {
   $("reason").textContent = [pair.reason, confidence, whereText(pair)]
     .filter(Boolean).join(" · ");
   $("context").hidden = !pair.clip;
+  updateProgress(); // rang de l'image affichée
 }
 
 // Paire `index` de la file dans l'écran partagé.
@@ -841,11 +843,11 @@ function splitGestures() {
 function renderList() {
   const list = $("list");
   list.innerHTML = "";
-  for (const pair of state.queue.pairs) {
+  state.queue.pairs.forEach((pair, i) => {
     const row = document.createElement("div");
     row.pair = pair;
     row.innerHTML = '<div class="shot"><img alt="" draggable="false"></div>'
-      + '<div class="text"><span class="value"></span><span class="note"></span></div>'
+      + `<div class="text"><span class="rank">n° ${i + 1}</span><span class="value"></span><span class="note"></span></div>`
       + '<div class="verdicts"></div>';
     fillVerdicts(row.querySelector(".verdicts"), (verdict) => pickRow(row, verdict));
     rowGestures(row);
@@ -857,7 +859,7 @@ function renderList() {
     img.src = pair.image;
     fillRow(row);
     list.appendChild(row);
-  }
+  });
 }
 
 // Ce que montre une ligne : avant jugement, la lecture du modèle ; jugée, ce qui a été validé

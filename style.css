@@ -57,7 +57,8 @@ body.boxes #top { flex: 1.6; }
 #overlay .box .corner.tl { left: calc(-8px / var(--z)); top: calc(-8px / var(--z)); }
 #overlay .box .corner.br { right: calc(-8px / var(--z)); bottom: calc(-8px / var(--z)); }
 #overlay .middle { position: absolute; top: 0; bottom: 0; left: 50%; width: calc(2px / var(--z)); background: #fff8; }
-#trash { position: absolute; right: 0; bottom: -60px; z-index: 2; font-size: 26px; padding: 8px 12px;
+/* Corbeille dans le coin haut droit du cadre (moins de trajet à la souris) ; la loupe se décale à sa gauche. */
+#trash { position: absolute; right: 6px; top: 6px; z-index: 3; font-size: 26px; padding: 8px 12px;
   background: #2a2a2a; border: 2px solid transparent; }
 #trash.hot { background: var(--wrong); border-color: #fff; }
 /* Files « points » : marge grise autour de l'image (points hors du cadre, zoom arrière jusqu'à ×0,5),
@@ -148,6 +149,8 @@ body.oval #overlay .box:not(.zone), body.oval .row .box:not(.zone) { border-radi
 .row .text { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .row .value { font-size: 32px; font-weight: 700; }
 .row .note { font-size: 12px; color: var(--muted); }
+.row .rank { font-size: 12px; color: var(--muted); }
+#frame:has(#trash:not([hidden])) .lens { right: 74px; }
 .row.ok { border-left: 6px solid var(--ok); }
 .row.wrong { border-left: 6px solid var(--wrong); }
 .row.unknown { border-left: 6px solid var(--unknown); }
